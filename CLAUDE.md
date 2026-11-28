@@ -10,11 +10,10 @@ servicio sigue Clean Architecture (API → Application → Domain ← Infrastruc
 MediatR. No hay base de datos compartida; los servicios están desacoplados y solo se comunican
 entre sí a través de integration events.
 
-## Plan de mejoras
-
-Hay un plan de mejoras en curso, con fases ordenadas, reglas de trabajo y estado actual, en
-@docs/PLAN.md. Consultarlo antes de tocar seguridad, despliegue en Azure, el bus de mensajes o el
-dominio — ahí está el "siguiente paso" vigente y las decisiones ya tomadas/pendientes.
+## Plan de trabajo
+@docs/PLAN.md
+Al terminar una tarea: marcarla en docs/PLAN.md, actualizar "Estado actual" y commitear en el mismo cambio.
+Al iniciar una sesión: leer el plan y decir en qué tarea nos quedamos.
 
 ## Comandos
 
@@ -143,13 +142,6 @@ excepciones para casos verdaderamente excepcionales/inesperados (capturados cent
 `ExceptionHandlingMiddleware`).
 
 ### Detalles pendientes conocidos (no "arreglar" sin antes verificar si es intencional/está en progreso)
-- Quedan varios archivos placeholder `Class1.cs` del scaffolding de `dotnet new classlib`
-  (proyectos Application/Domain/Infrastructure en ambos servicios, más `Shared.Infrastructure`).
-- Algunos nombres de archivo tienen extensión duplicada:
-  `Sales.Application/Auth/Commands/Login/LoginCommandValidator.cs.cs`,
-  `Sales.Infrastructure/Auth/JwtTokenGenerator.cs.cs`.
-- Los test projects `tests/*.Tests` todavía contienen un `UnitTest1.cs` scaffoldeado junto a los
-  tests reales.
 - Los comentarios en `Program.cs`/DI extensions están en español y explican decisiones no obvias
   específicas de cada ambiente (fallback order de Key Vault, por qué las migrations solo corren
   automáticamente en Dev, por qué JWT se conecta después de Key Vault) — leerlos antes de cambiar
