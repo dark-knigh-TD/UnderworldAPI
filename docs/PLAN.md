@@ -4,7 +4,8 @@
 Última actualización: 2026-11-27
 En curso: (ninguna)
 Siguiente paso: tarea 1.1
-Línea base: 58 tests pasando, 55.12% de cobertura. Sales y Purchases desplegados en Azure Container Apps (Unhealthy).
+Línea base: 58 tests pasando, 53.89% de cobertura (medido 2026-11-27; la línea base original decía 55.12%).
+Hecho fuera de orden: 2.5 (ver Decisiones). Sales y Purchases desplegados en Azure Container Apps (Unhealthy).
 
 ## Reglas de trabajo
 - Pedir confirmación antes de crear, modificar o eliminar archivos. Mostrar plan y diff primero.
@@ -46,8 +47,8 @@ Línea base: 58 tests pasando, 55.12% de cobertura. Sales y Purchases desplegado
       sobre `sales-events` / `purchases-restock-subscription`. Con scale-to-zero el consumer no escucha.
 - [ ] 2.4 Crear Azure SQL con password NUEVA (distinta a la de `appsettings.Development.json`) y actualizar secrets en Key Vault.
       Verificar que `JwtSecretKey` de Key Vault sea distinta de la dev key.
-- [ ] 2.5 Unificar Key Vault en Purchases con el patrón de Sales (env var, luego config, luego omitir).
-      Quitar la URI hardcodeada y el `IsProduction()`.
+- [x] 2.5 Unificar Key Vault en Purchases con el patrón de Sales (env var, luego config, luego omitir).
+      Quitar la URI hardcodeada y el `IsProduction()`. Hecho 2026-11-27, adelantada desde Fase 1 (ver Decisiones).
 - [ ] 2.6 Health checks: `/health/live` (sin dependencias) y `/health/ready` (BD y Service Bus).
 
 ## Fase 3: Fiabilidad del bus (antes de P3)
@@ -97,4 +98,13 @@ versiones desalineadas de ServiceBus (7.18.4 vs 7.20.1) · consolidar los 3 pipe
 `UseHttpsRedirection` detrás del ingress · CORS y `AllowedHosts` · `TimeProvider` en lugar de `DateTime.UtcNow`.
 
 ## Decisiones tomadas
-(vacío; agregar `fecha: decisión y por qué`)
+- 2026-11-27: se adelantó la tarea 2.5 (Fase 2) estando todavía en Fase 1, a pedido explícito del
+  usuario — Purchases quedó con el mismo patrón de Key Vault que Sales (env var → config → omitir),
+  sin `IsProduction()` ni URI hardcodeada. Motivo: se estaba revisando `launch.json`/Key Vault y
+  convenía resolver la asimetría entre servicios de una sola vez en vez de dejarla para después.
+- 2026-11-27: `AZURE_KEYVAULT_URI` queda activo a propósito en el `launch.json` de **Sales**
+  (`Debug Sales API`) para validar manualmente que el acceso a Key Vault está bien configurado,
+  debugueando con F5 en vez de desplegar para probarlo. No es el default esperado documentado en
+  CLAUDE.md, pero es intencional — no "corregir" sin volver a verificar con el usuario. En
+  **Purchases** se dejó explícitamente SIN esa variable en `launch.json` (F5 100% local), porque el
+  usuario priorizó que el servicio quede como debe ir en producción, no probar Key Vault en debug.
