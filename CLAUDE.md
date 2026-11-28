@@ -10,6 +10,12 @@ servicio sigue Clean Architecture (API → Application → Domain ← Infrastruc
 MediatR. No hay base de datos compartida; los servicios están desacoplados y solo se comunican
 entre sí a través de integration events.
 
+## Plan de mejoras
+
+Hay un plan de mejoras en curso, con fases ordenadas, reglas de trabajo y estado actual, en
+@docs/PLAN.md. Consultarlo antes de tocar seguridad, despliegue en Azure, el bus de mensajes o el
+dominio — ahí está el "siguiente paso" vigente y las decisiones ya tomadas/pendientes.
+
 ## Comandos
 
 ### Build
