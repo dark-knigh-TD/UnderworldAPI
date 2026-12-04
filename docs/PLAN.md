@@ -14,12 +14,23 @@ algo:
   5.1→SEC-3  5.2→TEST-1  5.3→CI-5+CI-6   5.4→BUS-8   5.5→AZ-10
   Backlog menor → distribuido en AZ-9, CI-1/7/8, SEC-6/7/8/10/11/12, DOM-7/10, BUS-9, DOC-2
 
+## Nota sobre la revisión cruzada (2026-12-03)
+El usuario trajo una lista de tareas de Azure generada por otra sesión de
+Claude (ver "Decisiones tomadas" del 2026-12-03). Se comparó ítem por ítem
+contra este plan y contra el código/Azure real antes de incorporar nada —
+algunos puntos de esa lista (CI-9, CI-10 originales) estaban basados en una
+lectura incorrecta de `azure-pipelines.yml` y se corrigieron antes de
+sumarlos. El detalle de qué se aceptó, corrigió o descartó quedó en esa
+misma entrada de "Decisiones tomadas".
+
 ## Estado actual
-Última actualización: 2026-12-01
+Última actualización: 2026-12-03
 En curso: (ninguna)
-Siguiente paso: AZ-2 (rotar la Service Bus root key — sigue urgente y pendiente)
+Siguiente paso: AZ-2 (rotar la Service Bus root key — sigue urgente; motivo
+actualizado, ver AZ-12)
 Línea base: 58 tests pasando, 53.89% de cobertura (medido 2026-11-27).
-Hecho: AZ-1, AZ-7 (código), AZ-3 solo para Sales (ver detalle en AZ-3).
+Hecho: AZ-1, AZ-7 (código), AZ-3 solo para Sales (ver detalle en AZ-3), AZ-12
+y AZ-14 (verificados en vivo el 2026-12-03).
 Estado real en Azure: Sales ya tiene Managed Identity + Key Vault funcionando
 end-to-end (login real probado, 200 OK). Purchases sigue exactamente como
 estaba — sin tocar, por decisión explícita, hasta un redeploy real.
@@ -49,7 +60,9 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       (d) Esa revisión vieja tiene `ConnectionStrings:SalesDb`/`PurchasesDb` apuntando a
           `Server=sqlserver,1433` (hostname de Docker Compose, no existe en Azure).
       (e) 2 role assignments huérfanos de "Key Vault Secrets User/Officer" sobre `underworld-kv`
-          (ver AZ-9).
+          (ver AZ-9) — probablemente porque antes hubo una Managed Identity system-assigned que se
+          perdió al recrearse el Container App (ver AZ-13: una identidad system-assigned se borra
+          si el recurso se recrea, no solo se actualiza).
       (f) Probado en vivo: `/` → 404 normal. `GET /api/v1/orders` sin token → 500 (no 401) porque
           `Jwt:SecretKey` vacío rompe la construcción del `SymmetricSecurityKey` en cualquier
           endpoint `[Authorize]`, ni siquiera llega a la BD. `POST /auth/login` → 404 inesperado,
@@ -57,14 +70,18 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
 
 - [ ] AZ-2 🔴 URGENTE — Rotar la Service Bus `RootManageSharedAccessKey` del namespace
       `underworld-servicebus`. Quedó expuesta en texto plano como env var de la revisión vieja
-      (visible con `az containerapp revision show`) y en esta conversación al diagnosticar AZ-1.
-      Es la llave raíz del namespace completo, no una acotada.
-      OJO antes de rotarla: la revisión vieja que hoy sirve tráfico real la usa para publicar
-      `OrderCreatedIntegrationEvent` — es el único camino de integración que hoy funciona
-      (parcialmente). Rotarla sin coordinar lo rompe. Plan sugerido: crear una SAS policy nueva con
-      permisos Send/Listen acotados (no Manage), actualizarla en Key Vault y en el env var de la
-      revisión activa a la vez, confirmar que sigue publicando, y recién ahí deshabilitar la
-      `RootManageSharedAccessKey` vieja.
+      (visible con `az containerapp revision show`), en `docker-compose.override.yml`, y en esta
+      conversación al diagnosticar AZ-1 y AZ-12. Es la llave raíz del namespace completo, no una
+      acotada.
+      ACTUALIZACIÓN (ver AZ-12, confirmado 2026-12-03): la key que tiene la revisión vieja de
+      Azure YA NO es la vigente (no coincide con la primary/secondary real del namespace) — ese
+      camino probablemente ya está roto, independiente de esta rotación. La key que SÍ es la
+      vigente es la que está en `docker-compose.override.yml` (local) — esa es la que hay que
+      rotar, y es la que realmente quedó expuesta en esta conversación.
+      Plan sugerido: crear una SAS policy nueva con permisos Send/Listen acotados (no Manage),
+      actualizarla en Key Vault y en `docker-compose.override.yml` a la vez, confirmar que Sales
+      sigue publicando (una vez que AZ-6 permita probar `POST /orders` de punta a punta), y recién
+      ahí deshabilitar la `RootManageSharedAccessKey` vieja.
       Hecho cuando: la root key vieja está deshabilitada y Sales sigue publicando sin error.
 
 - [~] AZ-3 Activar Key Vault end-to-end para que `JwtSecretKey` (y el resto de secrets) se lean en runtime.
@@ -81,12 +98,17 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
         (`https://underworld-kv.vault.azure.net/`). Es POSIBLE que solo con darle Managed Identity +
         rol "Key Vault Secrets User" (sin redeploy, sin tocar código) ya alcance para que esa rama
         funcione — no se probó. Si no alcanza, hace falta el redeploy de CI-4.
+        NOTA (2026-12-03, ver AZ-13): si se retoma, considerar usar la identidad user-assigned de
+        AZ-13 en vez de repetir el enfoque system-assigned de Sales.
 
 - [ ] AZ-4 Managed Identity completa: rol "AcrPull" sobre el ACR (hoy se sigue usando el admin
       user/password de `underworldacr`) y roles de Service Bus (Data Sender/Receiver) si en algún
       momento se migra de connection string a auth por identidad en el `ServiceBusClient`.
       Causa raíz confirmada en AZ-1 — sin Managed Identity, ninguna revisión que use Key Vault
       puede activar (ya resuelto para Key Vault en Sales vía AZ-3; esto es lo que falta: ACR + SB).
+      NOTA (2026-12-03, ver AZ-13): evaluar si conviene hacer esto ya directamente sobre la
+      identidad user-assigned de AZ-13 en vez de sobre la system-assigned de Sales, para no tener
+      que repetir el trabajo.
 
 - [ ] AZ-5 Purchases: reemplazar `--min-replicas 0` por una regla KEDA `azure-servicebus` sobre
       `sales-events` / `purchases-restock-subscription`. Con scale-to-zero el consumer no escucha.
@@ -110,6 +132,48 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
 - [ ] AZ-10 (futuro) Azure API Management — evaluar tier Consumption por costo, verificar precio
       vigente antes de decidir.
 
+- [ ] AZ-11 NUEVO (2026-12-03, del otro Claude — sin verificar por esta sesión) — Revocar una API
+      key de Anthropic que habría quedado visible completa en una captura de terminal y en el
+      historial de zsh. Revocar en console.anthropic.com → API Keys, crear otra solo si hace
+      falta, y limpiar el historial de zsh. No se pudo confirmar desde esta sesión (no hay
+      contexto de esto en esta conversación) — tomarlo en serio igual, independiente del resto
+      del plan, no es algo que dependa de verificación cruzada.
+      Hecho cuando: la key vieja aparece revocada en la consola de Anthropic.
+
+- [x] AZ-12 Verificado 2026-12-03 (hallazgo del otro Claude, confirmado en vivo con
+      `az servicebus namespace authorization-rule keys list`): la Service Bus key embebida en la
+      revisión vieja de Azure (`--0000001`) NO coincide con la primary ni la secondary key
+      vigentes del namespace — está invalidada/rotada desde hace tiempo. Esto cambia el motivo de
+      AZ-2 (ver nota ahí) sin bajarle la prioridad.
+
+- [ ] AZ-13 NUEVO (2026-12-03, del otro Claude) — Crear una identidad Managed **user-assigned**
+      (ej. `id-underworld-apps`) con los roles "Key Vault Secrets User" y "AcrPull", y asociarla a
+      los dos Container Apps, en vez de usar system-assigned (como quedó en Sales por AZ-3).
+      Motivo: una identidad system-assigned se BORRA si el Container App se recrea (no solo se
+      actualiza) — esto probablemente explica los 2 role assignments huérfanos de AZ-1(e)/AZ-9.
+      Una identidad user-assigned es un recurso aparte, sobrevive a un recreate del Container App.
+
+- [x] AZ-14 Verificado 2026-12-03 (hallazgo del otro Claude, confirmado con
+      `az servicebus namespace show --query sku`): el namespace `underworld-servicebus` es tier
+      **Standard**, confirmado. Standard tiene un cargo base mensual (~$10/mes), no es puramente
+      consumo — corriendo desde mayo 2026, puede que ya esté generando ese costo recurrente.
+      Verificar con la factura real de Azure (no se pudo chequear "Cost Analysis" desde esta
+      sesión).
+
+- [ ] AZ-15 NUEVO (2026-12-03, del otro Claude — sin verificar, chequeo bloqueado en esta sesión) —
+      Confirmar que el budget alert `underworld-dev-budget` ($10, alerta al 80%) quedó creado y
+      que no se duplica con uno llamado `BudgetFree` ($1.25). Pendiente correr
+      `az consumption budget list` con permiso del usuario.
+
+- [ ] AZ-16 NUEVO (2026-12-03, del otro Claude) — Alertas operativas en Azure Monitor: crash loop
+      de Container Apps, mensajes yendo a dead-letter (ligado a BUS-3), y tasa de errores 5xx.
+
+- [ ] AZ-17 NUEVO (2026-12-03) — Documentar y no tocar el resource group `VisualStudioOnline-*`
+      (confirmado que existe con `az group list`, región `centralus`, separado de
+      `rg-underworld-dev`) — probablemente un recurso auto-creado por la integración de Azure
+      DevOps con la suscripción, no un resource group del proyecto. No borrar sin confirmar antes
+      qué lo usa.
+
 ---
 
 ## Sección CI/CD — pipelines, GitHub y proceso de deploy (CI)
@@ -126,6 +190,11 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       en el momento en que el repo se vuelve privado (checkout falla, probablemente también el
       trigger). Si hace falta, regenerar el PAT con scope `repo` ANTES de cambiar la visibilidad, y
       verificar con un push de prueba después del cambio.
+      NOTA (2026-12-03): aunque el repo pase a privado, lo que ya está publicado en el historial
+      de git (la Service Bus key vieja, la password de SQL de dev, la JWT dev key) debe seguir
+      considerándose expuesto — cualquiera pudo haberlo clonado/forkeado mientras era público.
+      Pasar a privado no retroactivamente protege eso; solo AZ-2/SEC-9/AZ-6 (rotar/reemplazar esos
+      valores) lo resuelve de verdad.
 
 - [ ] CI-3 Quitar `ACR_USERNAME`/`ACR_PASSWORD` del pipeline — usar el rol "AcrPull" vía Managed
       Identity en su lugar (requiere AZ-4 resuelto primero).
@@ -137,13 +206,37 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       del pipeline.
 
 - [ ] CI-6 Smoke test de `/health` después de cada deploy, `--revision-mode multiple` y rollback
-      con `az containerapp ingress traffic set` si el smoke test falla.
+      con `az containerapp ingress traffic set` si el smoke test falla. Alternativa más simple para
+      el rollback: `az containerapp update --image <tag-anterior>` directo sobre el Container App.
 
 - [ ] CI-7 Consolidar los 3 pipelines (`azure-pipelines.yml`, `sales-service-pipeline.yml`,
-      `purchases-service-pipeline.yml`) — hoy no está claro cómo se coordinan entre sí.
+      `purchases-service-pipeline.yml`) — hoy no está claro cómo se coordinan entre sí, y de hecho
+      pueden dispararse los dos a la vez sobre un mismo push a `main` (uno sin filtro de paths, el
+      otro con filtro) — riesgo real de deploys duplicados/en carrera sobre el mismo Container App.
 
 - [ ] CI-8 Agregar un pipeline (o stage) con trigger de Pull Request, no solo de push a
       main/develop.
+
+- [ ] CI-9 CORREGIDO (2026-12-03) — El otro Claude sugirió limpiar `ConnectionStrings__*` con
+      `sqlserver,1433` y una `AzureServiceBus__ConnectionString` plana del Stage 3 (Deploy) de
+      `azure-pipelines.yml`, y corregir el `AzureServiceBus__TopicName` de Purchases de
+      `purchases-events` a `sales-events`. **Se verificó releyendo el archivo completo: esto es
+      incorrecto.** El `az containerapp create` de ese pipeline ya solo setea
+      `ASPNETCORE_ENVIRONMENT`, `AZURE_KEYVAULT_URI` y `AzureServiceBus__TopicName` (ya en
+      `sales-events`, con `SubscriptionName` ya agregado para Purchases) — no tiene esos valores
+      rotos. Esos valores viven únicamente en `docker-compose.override.yml` (local, para Docker) y
+      como env vars manuales de la revisión vieja en Azure — no en este pipeline. No hace falta
+      ninguna limpieza acá. (Posible causa del error: confundir `docker-compose.override.yml` con
+      el pipeline.)
+
+- [ ] CI-10 CORREGIDO (2026-12-03) — El otro Claude sugirió agregar `AZURE_KEYVAULT_URI` al
+      `az containerapp create` del pipeline — **ya está ahí**, no hace falta agregarlo. Lo que sí
+      falta de verdad es el flag de identidad (`--system-assigned`, o mejor, asociar la identidad
+      user-assigned de AZ-13 una vez que exista) — eso es lo único real que falta en ese comando.
+
+- [ ] CI-11 NUEVO (2026-12-03, del otro Claude) — Gate de secrets: gitleaks como hook pre-commit y
+      como paso del pipeline. Más importante si el repo pasa a privado (CI-2) y se pierde el push
+      protection gratuito de GitHub para repos públicos.
 
 ---
 
@@ -157,6 +250,9 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       Sales y en Purchases, usuarios `*@underworld.com`). Hecho cuando: en `Production` el endpoint
       `/auth/login` no acepta esas credenciales. (Versión acotada de SEC-3 — hacer esto primero si
       SEC-3 todavía no es viable.)
+      NOTA (2026-12-03): además de deshabilitarlo en Production, considerar sacar las credenciales
+      literales (`admin@underworld.com` / `Admin123!`, etc.) del código fuente — hoy están
+      hardcodeadas en el diccionario `_users` de `LoginCommandHandler`.
 
 - [ ] SEC-3 Auth real: tabla `Users` con hash; solo Sales emite JWT y Purchases valida. Rate
       limiting en login. `sub` estable. (Reemplaza a SEC-2 cuando se implemente completo.)
@@ -181,6 +277,8 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
 
 - [ ] SEC-9 Decisión pendiente sobre los secrets de `appsettings.Development.json` ya commiteados
       en el historial de git (ver "Decisiones pendientes" más abajo para el detalle completo).
+      NOTA (2026-12-03): mismo razonamiento aplica a la password `Underworld@2026!` dondequiera que
+      se haya reutilizado — asegurar que Azure SQL (AZ-6) use una distinta de verdad.
 
 - [ ] SEC-10 Healthcheck de `docker-compose.yml` sin `curl` disponible en la imagen.
 
@@ -188,6 +286,13 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       revisar si genera redirects innecesarios o loops.
 
 - [ ] SEC-12 Revisar CORS y `AllowedHosts` (hoy `"*"` en `appsettings.json` de ambos servicios).
+
+- [ ] SEC-13 NUEVO (2026-12-03, del otro Claude) — Configurar `.claude/settings.json` con
+      `permissions.deny` para `Read(./.env)`, `Read(./.env.*)` y
+      `Read(./docker-compose.override.yml)`, y confirmar que las ediciones siguen pidiendo
+      aprobación manual. Motivo confirmado en esta misma sesión: se leyó
+      `docker-compose.override.yml` para sacar info de puertos, y de paso quedó expuesto su
+      contenido (incluida una Service Bus key) en el output de una herramienta.
 
 ---
 
@@ -228,6 +333,9 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
 - [ ] DOM-10 Usar `TimeProvider` en lugar de `DateTime.UtcNow` directo (mejora testabilidad del
       dominio).
 
+- [ ] DOM-11 NUEVO (2026-12-03, del otro Claude) — Una vez resuelta la decisión de DOM-8, agregar
+      test de regresión de que una orden `Cancelled` no dispare restock (depende de DOM-8).
+
 ---
 
 ## Sección Código — fiabilidad del bus de mensajería (BUS)
@@ -263,6 +371,13 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
 - [ ] BUS-9 Versiones desalineadas de `Azure.Messaging.ServiceBus` entre proyectos (7.18.4 vs
       7.20.1) — unificar.
 
+- [ ] BUS-10 NUEVO (2026-12-03, del otro Claude, confirmado leyendo `CreateOrderCommandHandler`) —
+      Retry/backoff (y considerar circuit breaker) al publicar a Service Bus desde Sales. Hoy, si
+      `integrationEventPublisher.PublishOrderCreatedAsync(...)` falla DESPUÉS de que la Order ya se
+      guardó (`SaveChangesAsync` ya corrió), la excepción sube sin control: el cliente recibe 500
+      pero la Order quedó creada en la base — y el integration event se pierde sin ningún reintento.
+      Mitiga hasta que exista el outbox de BUS-1 (que resuelve esto de raíz).
+
 ---
 
 ## Sección Testing y calidad (TEST)
@@ -271,6 +386,17 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       `ValidationPipelineBehavior`, handlers Update/Delete de Purchases, `Result`/`Error`. Gate de
       cobertura en CI (empezar en 55%, subir hasta 80%). Opcional: tests de Infrastructure con
       Testcontainers SQL Server y de API con `WebApplicationFactory`.
+
+- [ ] TEST-2 NUEVO (2026-12-03, promovido de una nota que ya existía en "Estado actual") —
+      Reconciliar la cobertura: este plan dice 53.89% (medido 2026-11-27) pero la línea base
+      original decía 55.12%. Entender la diferencia real (archivos nuevos sin tests, cambios en
+      exclusiones, metodología de medición distinta) antes de fijar el gate de cobertura de TEST-1
+      sobre un número que no está claro de dónde salió.
+
+- [ ] TEST-3 NUEVO (2026-12-03, del otro Claude) — Test de arranque: un test que construya el host
+      con configuración de Production y verifique que no falla al resolver servicios. Habría
+      detectado, por ejemplo, el `ServiceBusClient` con connection string vacía, o problemas
+      similares de configuración, antes de desplegar.
 
 ---
 
@@ -284,16 +410,27 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
 
 - [ ] DOC-2 Agregar `Directory.Packages.props`, `.editorconfig`, `global.json` y un README al repo
       (hoy ninguno existe).
+      NOTA (2026-12-03): el README debería incluir el flujo de onboarding de un dev nuevo —
+      copiar `.env.example`/`docker-compose.override.yml.example`, completar valores, etc.
 
 - [ ] DOC-3 Mover `AZURE_SETUP.txt` de `~/Downloads` a `docs/AZURE_SETUP.txt` en el repo (quedó en
       Downloads por el bloqueo de permisos de macOS sobre `~/Documents` del 2026-11-30, ya
       liberado — solo falta el `mv`).
 
+- [ ] DOC-4 NUEVO (2026-12-03) — Ya resuelto en los hechos: existe
+      `~/Downloads/Prioridad-Configuracion-dotnet.txt` con la jerarquía completa de configuración
+      (appsettings → Key Vault → variables de entorno, con tabla por ambiente: F5, docker-compose,
+      Azure). Falta moverlo al repo (mismo bloqueo de permisos que DOC-3) para que cuente como
+      documentación real del proyecto y no solo un archivo suelto.
+
+- [ ] DOC-6 NUEVO (2026-12-03, ver AZ-17) — Documentar en `docs/AZURE_SETUP.txt` la existencia del
+      resource group `VisualStudioOnline-*` y por qué no se toca.
+
 ---
 
 ## Decisiones pendientes
 - ¿El restock se dispara al crear la orden (hoy) o al confirmarla? Hoy una orden cancelada ya
-  generó compra. (ver DOM-8)
+  generó compra. (ver DOM-8, DOM-11)
 - ¿Orden Confirmed puede seguir agregando ítems? (hoy `AddItem` lo permite; ver DOM-9).
 - Los secrets en `appsettings.Development.json` de ambos servicios (password de SQL y JWT
   `SecretKey`) ya están commiteados en el historial de git — borrarlos del archivo no los borra
@@ -325,3 +462,31 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
   funcionales (Azure, CI/CD, Código-Seguridad, Código-Dominio, Código-Bus, Testing,
   Documentación), a pedido del usuario. Se agregó CI-2 (riesgo de pasar el repo de GitHub a
   privado sin verificar el tipo de conexión del pipeline de Azure DevOps).
+- 2026-12-02: se comentó `AZURE_KEYVAULT_URI` en el `launch.json` de Sales para poder debuguear
+  contra el SQL Server local de Docker Compose (Key Vault pisaba la connection string local con
+  una que apunta a `sqlserver,1433`, que no resuelve desde el host). El usuario después volvió a
+  descomentarla por su cuenta para retomar la prueba de Key Vault — no se revirtió, se tomó como
+  decisión suya.
+- 2026-12-03: el usuario trajo una lista de tareas de Azure de otra sesión de Claude
+  (`Notes/Underworld/ClaudeCode/TareasAzure.txt`, 23 ítems: AZ-11 a AZ-16, CI-9 a CI-12, SEC-13 a
+  SEC-16, BUS-10, DOM-11, TEST-2/3, DOC-4/5/6). Se comparó cada ítem contra este plan y contra el
+  código/Azure real antes de aceptar nada:
+    - Confirmados en vivo y aceptados: AZ-12 (key de Service Bus de la revisión vieja ya
+      invalidada) y AZ-14 (Service Bus es tier Standard, con cargo base ~$10/mes).
+    - Aceptados sin poder verificar desde esta sesión: AZ-11 (posible API key de Anthropic
+      expuesta — sin contexto de esto en esta conversación) y AZ-15 (budget alerts — el chequeo
+      con `az consumption budget list` se bloqueó por permiso).
+    - Aceptados tal cual, buenas ideas nuevas: AZ-13, AZ-16, CI-11, SEC-13, BUS-10, DOM-11,
+      TEST-2 (promovida de nota existente), TEST-3, DOC-6.
+    - **Corregidos antes de aceptar** — CI-9 y CI-10 originales decían que
+      `azure-pipelines.yml` tenía `ConnectionStrings__*`/`sqlserver,1433` y una Service Bus
+      connection string plana en el Stage 3 de Deploy, y que el `AzureServiceBus__TopicName` de
+      Purchases estaba mal. Se releyó el archivo completo: eso es FALSO — esos valores solo
+      existen en `docker-compose.override.yml` (local) y como leftover manual en la revisión
+      vieja de Azure, no en el pipeline; y el `TopicName`/`SubscriptionName` de Purchases ya
+      están correctos ahí. Posible causa: confundir `docker-compose.override.yml` con el
+      pipeline. Se reescribieron como CI-9/CI-10 corregidos.
+    - Fundidos como notas dentro de tareas existentes (no suman número nuevo, para no duplicar):
+      SEC-14/15/16 → notas agregadas a SEC-9, CI-2 y SEC-2; CI-12 → nota agregada a CI-6; DOC-5 →
+      nota agregada a DOC-2; DOC-4 → sí quedó como tarea propia porque es un artefacto concreto
+      (un archivo) ya creado, no solo una idea.
