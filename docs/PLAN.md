@@ -26,11 +26,11 @@ misma entrada de "Decisiones tomadas".
 ## Estado actual
 Última actualización: 2026-12-09
 En curso: (ninguna)
-Siguiente paso: 🔴 SEC-1 → CI-4 → AZ-2, en ese orden y cuanto antes. La Service
-Bus primary key VIGENTE está impresa en los logs de Purchases en Azure (ver AZ-2
-y SEC-1).
+Siguiente paso: 🔴 CI-4 → AZ-2, en ese orden y cuanto antes. SEC-1 ya está en el
+código, pero la imagen desplegada (:74) sigue imprimiendo la Service Bus primary
+key VIGENTE en los logs hasta el redeploy de CI-4 (ver AZ-2 y SEC-1).
 Línea base: 58 tests pasando, 53.89% de cobertura (medido 2026-11-27).
-Hecho: AZ-1, AZ-7 (código), AZ-3 (Sales y Purchases), AZ-12 y AZ-14
+Hecho: AZ-1, AZ-7 (código), SEC-1 (código), AZ-3 (Sales y Purchases), AZ-12 y AZ-14
 (verificados en vivo el 2026-12-03); AZ-13 parcial.
 Estado real en Azure: Sales y Purchases leen Key Vault en runtime (login real
 200 OK en ambos). Sales con identidad system-assigned; Purchases con la
@@ -271,12 +271,16 @@ user-assigned `id-underworld-apps` (AZ-13).
 
 ## Sección Código — seguridad e higiene (SEC)
 
-- [ ] SEC-1 🔴 URGENTE — Quitar el `Console.WriteLine` de debug que imprime la connection string de Service Bus
+- [x] SEC-1 Quitar el `Console.WriteLine` de debug que imprime la connection string de Service Bus
       (`Purchases.Infrastructure/DependencyInjection/InfrastructureServiceExtensions.cs`, líneas
       52-55). Hecho cuando: no hay `Console.WriteLine` con secrets en `src/`.
       ACTUALIZACIÓN (2026-12-09): confirmado que la imagen `:74` desplegada también lo tiene y
       que imprime la primary key VIGENTE (leída de Key Vault) en los logs de Azure en cada
       arranque. Requiere además el redeploy de CI-4 para que tenga efecto. Bloquea a AZ-2.
+      HECHO 2026-12-09 (código): se quitaron las 3 líneas de debug (incluida una tercera,
+      `[DEBUG] Final value`). Búsqueda en src/ limpia (Console/Debug/Trace.Write y logs con
+      secrets: 0). Build y tests verdes. Sin efecto en Azure hasta el redeploy de CI-4; la key
+      que ya quedó en Log Analytics solo se resuelve rotándola (AZ-2).
 
 - [ ] SEC-2 Deshabilitar el login hardcodeado fuera de Development (`LoginCommandHandler.cs` en
       Sales y en Purchases, usuarios `*@underworld.com`). Hecho cuando: en `Production` el endpoint
