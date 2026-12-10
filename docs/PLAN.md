@@ -24,16 +24,17 @@ sumarlos. El detalle de qué se aceptó, corrigió o descartó quedó en esa
 misma entrada de "Decisiones tomadas".
 
 ## Estado actual
-Última actualización: 2026-12-03
+Última actualización: 2026-12-09
 En curso: (ninguna)
-Siguiente paso: AZ-2 (rotar la Service Bus root key — sigue urgente; motivo
-actualizado, ver AZ-12)
+Siguiente paso: 🔴 CI-4 → AZ-2, en ese orden y cuanto antes. SEC-1 ya está en el
+código, pero la imagen desplegada (:74) sigue imprimiendo la Service Bus primary
+key VIGENTE en los logs hasta el redeploy de CI-4 (ver AZ-2 y SEC-1).
 Línea base: 58 tests pasando, 53.89% de cobertura (medido 2026-11-27).
-Hecho: AZ-1, AZ-7 (código), AZ-3 solo para Sales (ver detalle en AZ-3), AZ-12
-y AZ-14 (verificados en vivo el 2026-12-03).
-Estado real en Azure: Sales ya tiene Managed Identity + Key Vault funcionando
-end-to-end (login real probado, 200 OK). Purchases sigue exactamente como
-estaba — sin tocar, por decisión explícita, hasta un redeploy real.
+Hecho: AZ-1, AZ-7 (código), SEC-1 (código), AZ-3 (Sales y Purchases), AZ-12 y AZ-14
+(verificados en vivo el 2026-12-03); AZ-13 parcial.
+Estado real en Azure: Sales y Purchases leen Key Vault en runtime (login real
+200 OK en ambos). Sales con identidad system-assigned; Purchases con la
+user-assigned `id-underworld-apps` (AZ-13).
 
 ## Reglas de trabajo
 - Pedir confirmación antes de crear, modificar o eliminar archivos. Mostrar plan y diff primero.
@@ -82,15 +83,36 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       actualizarla en Key Vault y en `docker-compose.override.yml` a la vez, confirmar que Sales
       sigue publicando (una vez que AZ-6 permita probar `POST /orders` de punta a punta), y recién
       ahí deshabilitar la `RootManageSharedAccessKey` vieja.
+      ACTUALIZACIÓN (2026-12-09, confirmado en vivo): la primary key VIGENTE está en Key Vault
+      (`ServiceBusConnectionString`) y la imagen `:74` de Purchases la imprime en los logs de
+      consola (el `Console.WriteLine` de SEC-1) en cada arranque, incluido cada scale-from-zero
+      → quedó guardada en Log Analytics. Se verificó comparando contra
+      `authorization-rule keys list` sin imprimir la key (primary: SÍ, secondary: no).
+      Rotar ANTES de quitar ese `WriteLine` filtraría también la key nueva.
+      Orden obligatorio: SEC-1 → CI-4 (redeploy de Purchases) → AZ-2.
+      Alternativa de fondo: auth passwordless a Service Bus con Managed Identity (AZ-4) — sin
+      key que rotar ni filtrar; la `RootManageSharedAccessKey` se podría deshabilitar por completo.
       Hecho cuando: la root key vieja está deshabilitada y Sales sigue publicando sin error.
 
-- [~] AZ-3 Activar Key Vault end-to-end para que `JwtSecretKey` (y el resto de secrets) se lean en runtime.
+- [x] AZ-3 Activar Key Vault end-to-end para que `JwtSecretKey` (y el resto de secrets) se lean en runtime.
       — **Sales: [x] HECHO 2026-11-30.** Managed Identity (System-assigned) + rol "Key Vault
         Secrets User" sobre `underworld-kv` + `AZURE_KEYVAULT_URI` activo. Se probó con un login
         real (`POST /auth/login` → 200 OK con token válido). Se abandonó el parche intermedio
         (`Jwt__SecretKey` como env var plana copiada de Key Vault) una vez confirmado que la vía
         correcta funciona — ya no existe esa env var en la revisión viva.
-      — **Purchases: [ ] PENDIENTE, sin tocar** — decisión explícita del usuario (2026-11-30):
+      — **Purchases: [x] HECHO 2026-12-09, sin redeploy** (sigue en la imagen `:74`). Identidad
+        user-assigned `id-underworld-apps` (AZ-13) + env var `AZURE_CLIENT_ID` (necesaria con
+        user-assigned: `DefaultAzureCredential` no tiene identidad por defecto). Bastó con eso:
+        la `:74` ya traía la URI de Key Vault dentro de `if (IsProduction())` y
+        `ASPNETCORE_ENVIRONMENT=Production`. Revisión `--0000012`: `/health` 200, `GET
+        /api/v1/purchase-orders` sin token 401 (antes 500), `POST /api/v1/auth/login` 200 con
+        token. Se borraron las env vars con secrets (`Jwt__SecretKey`,
+        `ConnectionStrings__PurchasesDb`, `AzureServiceBus__ConnectionString`): el código lee
+        primero los nombres de Key Vault (`JwtSecretKey`, `PurchasesDbConnectionString`,
+        `ServiceBusConnectionString`). Quedan solo `ASPNETCORE_ENVIRONMENT`,
+        `AzureServiceBus__TopicName`, `AzureServiceBus__SubscriptionName` y `AZURE_CLIENT_ID`.
+        Lo que toca la BD sigue sin funcionar hasta AZ-6 (igual que Sales).
+        Historial (decisión anterior, ya superada): **sin tocar** — decisión explícita del usuario (2026-11-30):
         dejarlo como está hasta un redeploy real con el código actual (ver CI-4), en vez de aplicar
         el mismo parche que a Sales.
         Nota para cuando se retome: la imagen vieja de Purchases tiene la URI de Key Vault
@@ -109,6 +131,8 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       NOTA (2026-12-03, ver AZ-13): evaluar si conviene hacer esto ya directamente sobre la
       identidad user-assigned de AZ-13 en vez de sobre la system-assigned de Sales, para no tener
       que repetir el trabajo.
+      NOTA (2026-12-09): el rol "AcrPull" ya está asignado a `id-underworld-apps` sobre
+      `underworldacr`, pero todavía no se usa (los Container Apps siguen con el admin user del ACR).
 
 - [ ] AZ-5 Purchases: reemplazar `--min-replicas 0` por una regla KEDA `azure-servicebus` sobre
       `sales-events` / `purchases-restock-subscription`. Con scale-to-zero el consumer no escucha.
@@ -146,12 +170,17 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       vigentes del namespace — está invalidada/rotada desde hace tiempo. Esto cambia el motivo de
       AZ-2 (ver nota ahí) sin bajarle la prioridad.
 
-- [ ] AZ-13 NUEVO (2026-12-03, del otro Claude) — Crear una identidad Managed **user-assigned**
+- [~] AZ-13 NUEVO (2026-12-03, del otro Claude) — Crear una identidad Managed **user-assigned**
       (ej. `id-underworld-apps`) con los roles "Key Vault Secrets User" y "AcrPull", y asociarla a
       los dos Container Apps, en vez de usar system-assigned (como quedó en Sales por AZ-3).
       Motivo: una identidad system-assigned se BORRA si el Container App se recrea (no solo se
       actualiza) — esto probablemente explica los 2 role assignments huérfanos de AZ-1(e)/AZ-9.
       Una identidad user-assigned es un recurso aparte, sobrevive a un recreate del Container App.
+      — [x] Identidad `id-underworld-apps` creada (2026-12-09) en `rg-underworld-dev`, con
+        "Key Vault Secrets User" sobre `underworld-kv` y "AcrPull" sobre `underworldacr`.
+      — [x] Asignada a Purchases + `AZURE_CLIENT_ID` (ver AZ-3).
+      — [ ] Migrar Sales: asignarle la identidad + `AZURE_CLIENT_ID`, probar login, y recién ahí
+        quitar su identidad system-assigned y el role assignment de esta.
 
 - [x] AZ-14 Verificado 2026-12-03 (hallazgo del otro Claude, confirmado con
       `az servicebus namespace show --query sku`): el namespace `underworld-servicebus` es tier
@@ -242,9 +271,16 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
 
 ## Sección Código — seguridad e higiene (SEC)
 
-- [ ] SEC-1 Quitar el `Console.WriteLine` de debug que imprime la connection string de Service Bus
+- [x] SEC-1 Quitar el `Console.WriteLine` de debug que imprime la connection string de Service Bus
       (`Purchases.Infrastructure/DependencyInjection/InfrastructureServiceExtensions.cs`, líneas
       52-55). Hecho cuando: no hay `Console.WriteLine` con secrets en `src/`.
+      ACTUALIZACIÓN (2026-12-09): confirmado que la imagen `:74` desplegada también lo tiene y
+      que imprime la primary key VIGENTE (leída de Key Vault) en los logs de Azure en cada
+      arranque. Requiere además el redeploy de CI-4 para que tenga efecto. Bloquea a AZ-2.
+      HECHO 2026-12-09 (código): se quitaron las 3 líneas de debug (incluida una tercera,
+      `[DEBUG] Final value`). Búsqueda en src/ limpia (Console/Debug/Trace.Write y logs con
+      secrets: 0). Build y tests verdes. Sin efecto en Azure hasta el redeploy de CI-4; la key
+      que ya quedó en Log Analytics solo se resuelve rotándola (AZ-2).
 
 - [ ] SEC-2 Deshabilitar el login hardcodeado fuera de Development (`LoginCommandHandler.cs` en
       Sales y en Purchases, usuarios `*@underworld.com`). Hecho cuando: en `Production` el endpoint
@@ -490,3 +526,12 @@ estaba — sin tocar, por decisión explícita, hasta un redeploy real.
       SEC-14/15/16 → notas agregadas a SEC-9, CI-2 y SEC-2; CI-12 → nota agregada a CI-6; DOC-5 →
       nota agregada a DOC-2; DOC-4 → sí quedó como tarea propia porque es un artefacto concreto
       (un archivo) ya creado, no solo una idea.
+- 2026-12-09: se dejó Purchases igual que Sales (Key Vault en runtime) antes de seguir con otras
+  tareas, a pedido del usuario. Se usó la identidad **user-assigned** `id-underworld-apps`
+  (AZ-13) en vez de repetir la system-assigned de Sales, para no rehacer el trabajo después.
+  Sales no se tocó (se migra después, dentro de AZ-13). No hizo falta redeploy. Se borraron
+  las env vars con secrets de Purchases. Al verificar se descubrió que la Service Bus primary
+  key vigente está en los logs de Azure por el `WriteLine` de SEC-1 → nuevo orden obligatorio
+  SEC-1 → CI-4 → AZ-2.
+  Flujo de trabajo acordado en esta sesión: Claude propone los comandos, el usuario da VoBo y
+  Claude los ejecuta; los PRs los hace el usuario.

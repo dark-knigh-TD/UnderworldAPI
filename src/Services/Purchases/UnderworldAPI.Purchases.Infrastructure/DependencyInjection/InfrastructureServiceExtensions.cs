@@ -48,12 +48,6 @@ public static class InfrastructureServiceExtensions
         var serviceBusConnection = configuration["ServiceBusConnectionString"]
             ?? configuration["AzureServiceBus:ConnectionString"];
 
-
-// TEMPORAL — debug
-Console.WriteLine($"[DEBUG] ServiceBusConnectionString: '{configuration["ServiceBusConnectionString"]}'");
-Console.WriteLine($"[DEBUG] AzureServiceBus:ConnectionString: '{configuration["AzureServiceBus:ConnectionString"]}'");
-Console.WriteLine($"[DEBUG] Final value: '{serviceBusConnection}'");
-
         services.AddSingleton(sp =>
             new ServiceBusClient(serviceBusConnection));
 
