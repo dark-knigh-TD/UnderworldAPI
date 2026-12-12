@@ -1,0 +1,50 @@
+openapi: 3.1.0
+info:
+  title: UnderWorldAPI
+  version: 1.0.0
+  description: ''
+servers:
+  - url: '{{host}}'
+paths:
+  /api/v1/auth/login:
+    post:
+      summary: Login
+      responses: {}
+      tags:
+        - Purchases
+        - Auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+            example:
+              email: admin@underworld.com
+              password: Admin123!
+  /api/v1/purchase-orders:
+    get:
+      summary: Purchases
+      responses: {}
+      tags:
+        - Purchases
+      security:
+        - BearerAuth: []
+  /api/v1/orders:
+    get:
+      summary: Orders
+      responses: {}
+      tags:
+        - Sales
+      security:
+        - BearerAuth: []
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer

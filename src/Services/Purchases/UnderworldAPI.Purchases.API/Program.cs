@@ -9,14 +9,25 @@ using UnderworldAPI.Purchases.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ── Key Vault — solo en producción ───────────────────────────
-if (builder.Environment.IsProduction())
+/// ── Azure Key Vault ───────────────────────────────────────────
+// Mismo patrón que Sales — orden de prioridad:
+// 1. Variable de entorno AZURE_KEYVAULT_URI (launch.json en F5, Container App en Azure)
+// 2. AzureKeyVault:Uri desde appsettings.json (fallback, normalmente vacío)
+// Si ninguno está configurado, se omite Key Vault — los secrets vienen de appsettings.Development.json
+var keyVaultUri = Environment.GetEnvironmentVariable("AZURE_KEYVAULT_URI")
+    ?? builder.Configuration["AzureKeyVault:Uri"];
+if (!string.IsNullOrEmpty(keyVaultUri))
 {
-    var keyVaultUri = new Uri("https://underworld-kv.vault.azure.net/");
-
     builder.Configuration.AddAzureKeyVault(
-        keyVaultUri,
-        new DefaultAzureCredential());
+        new Uri(keyVaultUri),
+        new DefaultAzureCredential(new DefaultAzureCredentialOptions
+        {
+            ExcludeVisualStudioCredential = true,
+            ExcludeVisualStudioCodeCredential = true,
+            ExcludeAzurePowerShellCredential = true,
+            ExcludeInteractiveBrowserCredential = true,
+            ExcludeAzureCliCredential = false
+        }));
 }
 
 // ── JWT — se agrega después de Key Vault para que lea JwtSecretKey ──

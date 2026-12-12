@@ -25,8 +25,7 @@
       "cwd": "${workspaceFolder}/src/Services/Purchases/UnderworldAPI.Purchases.API",
       "stopAtEntry": false,
       "env": {
-        "ASPNETCORE_ENVIRONMENT": "Development",
-        "AZURE_KEYVAULT_URI": "https://underworld-kv.vault.azure.net/"
+        "ASPNETCORE_ENVIRONMENT": "Development"
       }
     }
   ]
