@@ -167,26 +167,15 @@ stages:
                     scriptType: 'bash'
                     scriptLocation: 'inlineScript'
                     inlineScript: |
-                      az containerapp create \
+                      # Solo update (CI-5/CI-10): 'create' sobre una app existente la
+                      # reemplaza completa y borra su Managed Identity y env vars.
+                      # La infraestructura (crear la app) se hace aparte, no en el deploy.
+                      az containerapp update \
                         --name underworld-sales-api \
                         --resource-group $(RESOURCE_GROUP) \
-                        --environment $(CONTAINER_APP_ENV) \
                         --image $(containerRegistry)/underworld-sales-api:$(imageTag) \
-                        --registry-server $(containerRegistry) \
-                        --registry-username $(ACR_USERNAME) \
-                        --registry-password $(ACR_PASSWORD) \
-                        --target-port 8080 \
-                        --ingress external \
-                        --min-replicas 0 \
-                        --max-replicas 3 \
-                        --env-vars \
-                          ASPNETCORE_ENVIRONMENT=Production \
-                          AZURE_KEYVAULT_URI=https://underworld-kv.vault.azure.net/ \
-                          AzureServiceBus__TopicName=sales-events \
-                      || az containerapp update \
-                        --name underworld-sales-api \
-                        --resource-group $(RESOURCE_GROUP) \
-                        --image $(containerRegistry)/underworld-sales-api:$(imageTag)
+                        --set-env-vars AZURE_KEYVAULT_URI=https://underworld-kv.vault.azure.net/ \
+                        -o none
 
                 # ── Deploy Purchases API ──────────────────────
                 - task: AzureCLI@2
@@ -196,24 +185,12 @@ stages:
                     scriptType: 'bash'
                     scriptLocation: 'inlineScript'
                     inlineScript: |
-                      az containerapp create \
+                      # Solo update (CI-5/CI-10): 'create' sobre una app existente la
+                      # reemplaza completa y borra su Managed Identity y env vars.
+                      # La infraestructura (crear la app) se hace aparte, no en el deploy.
+                      az containerapp update \
                         --name underworld-purchases-api \
                         --resource-group $(RESOURCE_GROUP) \
-                        --environment $(CONTAINER_APP_ENV) \
                         --image $(containerRegistry)/underworld-purchases-api:$(imageTag) \
-                        --registry-server $(containerRegistry) \
-                        --registry-username $(ACR_USERNAME) \
-                        --registry-password $(ACR_PASSWORD) \
-                        --target-port 8080 \
-                        --ingress external \
-                        --min-replicas 0 \
-                        --max-replicas 3 \
-                        --env-vars \
-                            ASPNETCORE_ENVIRONMENT=Production \
-                            AZURE_KEYVAULT_URI=https://underworld-kv.vault.azure.net/ \
-                            AzureServiceBus__TopicName=sales-events \
-                            AzureServiceBus__SubscriptionName=purchases-restock-subscription \
-                      || az containerapp update \
-                        --name underworld-purchases-api \
-                        --resource-group $(RESOURCE_GROUP) \
-                        --image $(containerRegistry)/underworld-purchases-api:$(imageTag)
+                        --set-env-vars AZURE_KEYVAULT_URI=https://underworld-kv.vault.azure.net/ \
+                        -o none
