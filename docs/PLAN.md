@@ -24,11 +24,13 @@ sumarlos. El detalle de qué se aceptó, corrigió o descartó quedó en esa
 misma entrada de "Decisiones tomadas".
 
 ## Estado actual
-Última actualización: 2026-12-09
-En curso: (ninguna)
-Siguiente paso: 🔴 CI-4 → AZ-2, en ese orden y cuanto antes. SEC-1 ya está en el
-código, pero la imagen desplegada (:74) sigue imprimiendo la Service Bus primary
-key VIGENTE en los logs hasta el redeploy de CI-4 (ver AZ-2 y SEC-1).
+Última actualización: 2026-12-11
+En curso: CI-4 — redeploy de Purchases vía PR develop → main (pipeline con agente
+self-hosted), con el Deploy ya corregido (CI-5 parcial / CI-10).
+Siguiente paso: 🔴 PR develop → main → verificar ambas apps (revisión, /health,
+401 sin token, login 200, sin log de debug en Purchases) → AZ-2. SEC-1 ya está en
+el código, pero la imagen desplegada (:74) sigue imprimiendo la Service Bus
+primary key VIGENTE en los logs hasta que CI-4 la reemplace (ver AZ-2 y SEC-1).
 Línea base: 58 tests pasando, 53.89% de cobertura (medido 2026-11-27).
 Hecho: AZ-1, AZ-7 (código), SEC-1 (código), AZ-3 (Sales y Purchases), AZ-12 y AZ-14
 (verificados en vivo el 2026-12-03); AZ-13 parcial.
@@ -230,9 +232,21 @@ user-assigned `id-underworld-apps` (AZ-13).
 
 - [ ] CI-4 Redeploy real de Purchases con el código actual del repo (que ya tiene el fix de AZ-7) —
       es el paso que falta para que Purchases pueda eventualmente usar Key Vault como Sales.
+      NOTA (2026-12-11): Purchases ya usa Key Vault sin redeploy (AZ-3); el redeploy hace falta
+      ahora para sacar de Azure la imagen `:74` que imprime la key (SEC-1). Se hace por el
+      pipeline al mergear develop → main (agente self-hosted, sin costo), no con `az acr build`
+      (ACR Tasks cobra por build). El código nuevo ya no tiene la URI de Key Vault hardcodeada
+      (AZ-7): necesita la env var `AZURE_KEYVAULT_URI`, que el Deploy corregido ahora setea.
 
-- [ ] CI-5 Separar la creación de infraestructura del deploy — quitar el patrón `create || update`
+- [~] CI-5 Separar la creación de infraestructura del deploy — quitar el patrón `create || update`
       del pipeline.
+      — [x] (2026-12-11) El Deploy de `azure-pipelines.yml` ya no usa `create || update`: solo
+        `az containerapp update --image ... --set-env-vars AZURE_KEYVAULT_URI=... -o none`.
+        Motivo: `create` sobre una app existente la reemplaza (PUT completo) y borra identidad y
+        env vars — probable causa de los roles huérfanos de AZ-9. `-o none` evita volcar el JSON
+        de la app (con env vars) en los logs del pipeline.
+      — [ ] Falta: separar la creación de infraestructura (hoy no hay IaC; la carpeta
+        `pipelines/infrastructure/` está vacía).
 
 - [ ] CI-6 Smoke test de `/health` después de cada deploy, `--revision-mode multiple` y rollback
       con `az containerapp ingress traffic set` si el smoke test falla. Alternativa más simple para
@@ -242,9 +256,21 @@ user-assigned `id-underworld-apps` (AZ-13).
       `purchases-service-pipeline.yml`) — hoy no está claro cómo se coordinan entre sí, y de hecho
       pueden dispararse los dos a la vez sobre un mismo push a `main` (uno sin filtro de paths, el
       otro con filtro) — riesgo real de deploys duplicados/en carrera sobre el mismo Container App.
+      CORRECCIÓN (2026-12-11): `azure-pipelines.yml` corre SOLO con push a `main` (no `develop`) y
+      en un agente self-hosted (pool `Default`, Mac del usuario — elegido para no generar costos).
+      Los pipelines por servicio (`sales-`/`purchases-service-pipeline.yml`) NO están registrados
+      en Azure DevOps: no corrieron con el push a `develop` del 2026-12-09. Hoy el riesgo de
+      deploys en carrera no se da en la práctica. Además apuntan a `rg-underworld-prod` (CI-1) y
+      usan service connections con otros nombres (`AzureServiceConnection`,
+      `AzureContainerRegistry`) — parecen scaffolding inicial (17 abr) que nunca se activó.
+      Dirección decidida por el usuario: un pipeline por microservicio y reducir
+      `azure-pipelines.yml` — se analiza después (incluyendo usar el agente self-hosted en vez de
+      `ubuntu-latest`).
 
 - [ ] CI-8 Agregar un pipeline (o stage) con trigger de Pull Request, no solo de push a
       main/develop.
+      CORRECCIÓN (2026-12-11): hoy el único pipeline registrado (`azure-pipelines.yml`) corre solo
+      con push a `main` — `develop` no tiene ninguna validación automática (ver CI-7).
 
 - [ ] CI-9 CORREGIDO (2026-12-03) — El otro Claude sugirió limpiar `ConnectionStrings__*` con
       `sqlserver,1433` y una `AzureServiceBus__ConnectionString` plana del Stage 3 (Deploy) de
@@ -258,10 +284,13 @@ user-assigned `id-underworld-apps` (AZ-13).
       ninguna limpieza acá. (Posible causa del error: confundir `docker-compose.override.yml` con
       el pipeline.)
 
-- [ ] CI-10 CORREGIDO (2026-12-03) — El otro Claude sugirió agregar `AZURE_KEYVAULT_URI` al
+- [x] CI-10 CORREGIDO (2026-12-03) — El otro Claude sugirió agregar `AZURE_KEYVAULT_URI` al
       `az containerapp create` del pipeline — **ya está ahí**, no hace falta agregarlo. Lo que sí
       falta de verdad es el flag de identidad (`--system-assigned`, o mejor, asociar la identidad
       user-assigned de AZ-13 una vez que exista) — eso es lo único real que falta en ese comando.
+      RESUELTO de otra forma (2026-12-11): al quitar el `create` del pipeline (CI-5) ya no hace
+      falta pasar la identidad — `update` conserva la que tiene cada app. `AZURE_KEYVAULT_URI` se
+      sigue seteando en el `update` (`--set-env-vars` agrega/actualiza sin borrar las demás).
 
 - [ ] CI-11 NUEVO (2026-12-03, del otro Claude) — Gate de secrets: gitleaks como hook pre-commit y
       como paso del pipeline. Más importante si el repo pasa a privado (CI-2) y se pierde el push
@@ -535,3 +564,11 @@ user-assigned `id-underworld-apps` (AZ-13).
   SEC-1 → CI-4 → AZ-2.
   Flujo de trabajo acordado en esta sesión: Claude propone los comandos, el usuario da VoBo y
   Claude los ejecuta; los PRs los hace el usuario.
+- 2026-12-11: CI-4 (redeploy de Purchases) se hace por el pipeline al mergear develop → main,
+  usando el agente self-hosted del usuario (sin costo), en vez de `az acr build` (ACR Tasks
+  cobra por build). Antes de eso se corrigió el Deploy de `azure-pipelines.yml` para usar solo
+  `az containerapp update` (CI-5 parcial, CI-10): con `create || update` el merge habría
+  reemplazado ambas apps y borrado sus identidades. Se confirmó que solo `azure-pipelines.yml`
+  está registrado en DevOps y corre solo con `main`; los pipelines por servicio son scaffolding
+  sin registrar. Dirección futura (usuario): un pipeline por microservicio y reducir
+  `azure-pipelines.yml` (CI-7) — a analizar después.
