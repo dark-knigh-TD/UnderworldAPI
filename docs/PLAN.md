@@ -24,19 +24,17 @@ sumarlos. El detalle de qué se aceptó, corrigió o descartó quedó en esa
 misma entrada de "Decisiones tomadas".
 
 ## Estado actual
-Última actualización: 2026-12-11
-En curso: CI-4 — redeploy de Purchases vía PR develop → main (pipeline con agente
-self-hosted), con el Deploy ya corregido (CI-5 parcial / CI-10).
-Siguiente paso: 🔴 PR develop → main → verificar ambas apps (revisión, /health,
-401 sin token, login 200, sin log de debug en Purchases) → AZ-2. SEC-1 ya está en
-el código, pero la imagen desplegada (:74) sigue imprimiendo la Service Bus
-primary key VIGENTE en los logs hasta que CI-4 la reemplace (ver AZ-2 y SEC-1).
+Última actualización: 2026-12-17
+En curso: (ninguna)
+Siguiente paso: 🔴 AZ-2 (rotar la Service Bus key o pasar a passwordless). El orden
+obligatorio SEC-1 → CI-4 → AZ-2 ya está cumplido: la key dejó de imprimirse en los
+logs. Después: SEC-2 (usuarios hardcodeados del login, válidos hoy en Azure) y CI-2
+antes de pasar el repo a privado.
 Línea base: 58 tests pasando, 53.89% de cobertura (medido 2026-11-27).
-Hecho: AZ-1, AZ-7 (código), SEC-1 (código), AZ-3 (Sales y Purchases), AZ-12 y AZ-14
-(verificados en vivo el 2026-12-03); AZ-13 parcial.
-Estado real en Azure: Sales y Purchases leen Key Vault en runtime (login real
-200 OK en ambos). Sales con identidad system-assigned; Purchases con la
-user-assigned `id-underworld-apps` (AZ-13).
+Hecho: AZ-1, AZ-3, AZ-7, AZ-12, AZ-13, AZ-14, SEC-1, CI-4, CI-10; CI-5 parcial.
+Estado real en Azure: Sales y Purchases en la imagen `:78` (código de develop/main),
+ambas con la identidad user-assigned `id-underworld-apps` (sin system-assigned), leen
+Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
 
 ## Reglas de trabajo
 - Pedir confirmación antes de crear, modificar o eliminar archivos. Mostrar plan y diff primero.
@@ -124,6 +122,9 @@ user-assigned `id-underworld-apps` (AZ-13).
         funcione — no se probó. Si no alcanza, hace falta el redeploy de CI-4.
         NOTA (2026-12-03, ver AZ-13): si se retoma, considerar usar la identidad user-assigned de
         AZ-13 en vez de repetir el enfoque system-assigned de Sales.
+      NOTA (2026-12-17): se borraron también las env vars con secrets de Sales
+      (`ConnectionStrings__SalesDb`, `AzureServiceBus__ConnectionString`) — revisión `--0000014`.
+      El código lee primero `SalesDbConnectionString`/`ServiceBusConnectionString` de Key Vault.
 
 - [ ] AZ-4 Managed Identity completa: rol "AcrPull" sobre el ACR (hoy se sigue usando el admin
       user/password de `underworldacr`) y roles de Service Bus (Data Sender/Receiver) si en algún
@@ -154,6 +155,9 @@ user-assigned `id-underworld-apps` (AZ-13).
 - [ ] AZ-9 Limpiar los 2 role assignments huérfanos de "Key Vault Secrets User/Officer" sobre
       `underworld-kv` (ver AZ-1(e)) — apuntan a Service Principals que ya no existen como
       identidad en el resource group.
+      NOTA (2026-12-17): al migrar Sales (AZ-13) se borró su rol ANTES de quitar la
+      system-assigned, así que no se sumó un tercer huérfano. Revisar también el SP
+      `043b00eb-…` (service connection `ACR-UnderworldAPI`, AcrPush) cuando se reemplace (CI-13).
 
 - [ ] AZ-10 (futuro) Azure API Management — evaluar tier Consumption por costo, verificar precio
       vigente antes de decidir.
@@ -172,7 +176,7 @@ user-assigned `id-underworld-apps` (AZ-13).
       vigentes del namespace — está invalidada/rotada desde hace tiempo. Esto cambia el motivo de
       AZ-2 (ver nota ahí) sin bajarle la prioridad.
 
-- [~] AZ-13 NUEVO (2026-12-03, del otro Claude) — Crear una identidad Managed **user-assigned**
+- [x] AZ-13 NUEVO (2026-12-03, del otro Claude) — Crear una identidad Managed **user-assigned**
       (ej. `id-underworld-apps`) con los roles "Key Vault Secrets User" y "AcrPull", y asociarla a
       los dos Container Apps, en vez de usar system-assigned (como quedó en Sales por AZ-3).
       Motivo: una identidad system-assigned se BORRA si el Container App se recrea (no solo se
@@ -181,8 +185,12 @@ user-assigned `id-underworld-apps` (AZ-13).
       — [x] Identidad `id-underworld-apps` creada (2026-12-09) en `rg-underworld-dev`, con
         "Key Vault Secrets User" sobre `underworld-kv` y "AcrPull" sobre `underworldacr`.
       — [x] Asignada a Purchases + `AZURE_CLIENT_ID` (ver AZ-3).
-      — [ ] Migrar Sales: asignarle la identidad + `AZURE_CLIENT_ID`, probar login, y recién ahí
-        quitar su identidad system-assigned y el role assignment de esta.
+      — [x] Sales migrada (2026-12-17): se le asignó `id-underworld-apps` + `AZURE_CLIENT_ID`
+        (revisión `--0000013`), se probaron /health 200, 401 y login 200; luego se borró el rol
+        "Key Vault Secrets User" de su system-assigned (principal `51f7c7ef-…`, era su único rol)
+        y se quitó esa identidad. Prueba definitiva: login 200 en una réplica arrancada DESPUÉS
+        del cambio. Sin código ni redeploy (se confirmó que `DefaultAzureCredential` no excluye
+        Managed Identity y toma `AZURE_CLIENT_ID` del ambiente).
 
 - [x] AZ-14 Verificado 2026-12-03 (hallazgo del otro Claude, confirmado con
       `az servicebus namespace show --query sku`): el namespace `underworld-servicebus` es tier
@@ -230,13 +238,18 @@ user-assigned `id-underworld-apps` (AZ-13).
 - [ ] CI-3 Quitar `ACR_USERNAME`/`ACR_PASSWORD` del pipeline — usar el rol "AcrPull" vía Managed
       Identity en su lugar (requiere AZ-4 resuelto primero).
 
-- [ ] CI-4 Redeploy real de Purchases con el código actual del repo (que ya tiene el fix de AZ-7) —
+- [x] CI-4 Redeploy real de Purchases con el código actual del repo (que ya tiene el fix de AZ-7) —
       es el paso que falta para que Purchases pueda eventualmente usar Key Vault como Sales.
       NOTA (2026-12-11): Purchases ya usa Key Vault sin redeploy (AZ-3); el redeploy hace falta
       ahora para sacar de Azure la imagen `:74` que imprime la key (SEC-1). Se hace por el
       pipeline al mergear develop → main (agente self-hosted, sin costo), no con `az acr build`
       (ACR Tasks cobra por build). El código nuevo ya no tiene la URI de Key Vault hardcodeada
       (AZ-7): necesita la env var `AZURE_KEYVAULT_URI`, que el Deploy corregido ahora setea.
+      HECHO 2026-12-12: run del pipeline en main → imagen `:78` en Sales y Purchases.
+      Verificado: revisiones Healthy con el 100% del tráfico, identidades intactas,
+      `AZURE_KEYVAULT_URI` presente, /health 200, 401 y login 200 en ambas, y 0 líneas
+      `[DEBUG]` en los logs de Purchases. Durante el deploy aparecieron dos problemas del
+      agente/pipeline (ver CI-7 y CI-13).
 
 - [~] CI-5 Separar la creación de infraestructura del deploy — quitar el patrón `create || update`
       del pipeline.
@@ -266,6 +279,10 @@ user-assigned `id-underworld-apps` (AZ-13).
       Dirección decidida por el usuario: un pipeline por microservicio y reducir
       `azure-pipelines.yml` — se analiza después (incluyendo usar el agente self-hosted en vez de
       `ubuntu-latest`).
+      NOTA (2026-12-12): `PublishCodeCoverageResults@2` trae un binario `osx-x64` y el agente
+      (Mac M4, arm64) falló con "spawn error -86" (arquitectura incorrecta) hasta instalar
+      Rosetta 2. Al rehacer los pipelines: `continueOnError: true` en esa task, para que la
+      cobertura no pueda frenar un deploy.
 
 - [ ] CI-8 Agregar un pipeline (o stage) con trigger de Pull Request, no solo de push a
       main/develop.
@@ -295,6 +312,16 @@ user-assigned `id-underworld-apps` (AZ-13).
 - [ ] CI-11 NUEVO (2026-12-03, del otro Claude) — Gate de secrets: gitleaks como hook pre-commit y
       como paso del pipeline. Más importante si el repo pasa a privado (CI-2) y se pierde el push
       protection gratuito de GitHub para repos públicos.
+
+- [ ] CI-13 NUEVO (2026-12-12) — El secret del SP de la service connection `ACR-UnderworldAPI`
+      (`darkknight-dev-UnderworldAPI-…`, appId `043b00eb-…`) venció el 2026-07-31 (DevOps lo
+      creó con vigencia de 3 meses) → push al ACR con 401. Se renovó (2026-12-12), pero va a
+      volver a vencer: las conexiones "Docker Registry" no ofrecen workload identity federation
+      (solo Service Principal o Managed Service Identity). La conexión `Azure-UnderworldAPI` ya
+      usa federation (sin secret). Fix: reemplazar el `Docker@2 login` por `AzureCLI@2` con
+      `Azure-UnderworldAPI` + `az acr login --name underworldacr`, y después borrar la conexión
+      `ACR-UnderworldAPI` y su SP. (Se usa CI-13 y no CI-12 porque ese número ya aparece en
+      "Decisiones tomadas" del 2026-12-03, fundido en CI-6.)
 
 ---
 
@@ -572,3 +599,10 @@ user-assigned `id-underworld-apps` (AZ-13).
   está registrado en DevOps y corre solo con `main`; los pipelines por servicio son scaffolding
   sin registrar. Dirección futura (usuario): un pipeline por microservicio y reducir
   `azure-pipelines.yml` (CI-7) — a analizar después.
+- 2026-12-12/17: CI-4 desplegado y verificado (imagen `:78` en ambas apps). Para que el pipeline
+  pasara: se instaló Rosetta 2 en el agente (task de cobertura con binario Intel) y se renovó
+  el secret vencido de la service connection del ACR como solución temporal (fix de fondo en
+  CI-13). Luego se migró Sales a la identidad user-assigned `id-underworld-apps` (AZ-13) y se
+  le quitaron las env vars con secrets — ambas apps quedaron con la misma configuración, sin
+  identidad system-assigned. Se decidió migrar Sales antes de seguir con AZ-2, a pedido del
+  usuario, para dejar ambos servicios iguales.
