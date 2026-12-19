@@ -12,7 +12,7 @@
       "stopAtEntry": false,
       "env": {
         "ASPNETCORE_ENVIRONMENT": "Development",
-        "AZURE_KEYVAULT_URI": "https://underworld-kv.vault.azure.net/"
+        //"AZURE_KEYVAULT_URI": "https://underworld-kv.vault.azure.net/".   se comenta para debug
       }
     },
     {

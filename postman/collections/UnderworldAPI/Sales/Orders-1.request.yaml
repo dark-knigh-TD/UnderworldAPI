@@ -1,0 +1,32 @@
+$kind: http-request
+name: Orders
+description: ""
+url: "{{host}}/api/v1/orders"
+method: POST
+body:
+  type: json
+  content: |
+    {
+      "customerId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "items": [
+        {
+          "productId": "8b2f6c1e-4a7d-4c3b-9e21-5d6f7a8b9c01",
+          "productName": "Sudadera Warrios",
+          "unitPrice": 80.99,
+          "currency": "USD",
+          "quantity": 2
+        },
+        {
+          "productId": "1c9e7d3a-2b4f-4e6a-8d5c-0f1e2a3b4c5d",
+          "productName": "Pants warrior",
+          "unitPrice": 75.50,
+          "currency": "USD",
+          "quantity": 1
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{token}}"
+order: 1021695193004663
