@@ -24,14 +24,13 @@ sumarlos. El detalle de qué se aceptó, corrigió o descartó quedó en esa
 misma entrada de "Decisiones tomadas".
 
 ## Estado actual
-Última actualización: 2026-12-17
+Última actualización: 2026-12-18
 En curso: (ninguna)
-Siguiente paso: 🔴 AZ-2 (rotar la Service Bus key o pasar a passwordless). El orden
-obligatorio SEC-1 → CI-4 → AZ-2 ya está cumplido: la key dejó de imprimirse en los
-logs. Después: SEC-2 (usuarios hardcodeados del login, válidos hoy en Azure) y CI-2
-antes de pasar el repo a privado.
+Siguiente paso: SEC-2 (usuarios hardcodeados del login, válidos hoy en Azure y públicos
+en GitHub). Después: CI-2 antes de pasar el repo a privado; AZ-4 (Service Bus
+passwordless) para eliminar también la key `apps-send-listen` de Azure.
 Línea base: 58 tests pasando, 53.89% de cobertura (medido 2026-11-27).
-Hecho: AZ-1, AZ-3, AZ-7, AZ-12, AZ-13, AZ-14, SEC-1, CI-4, CI-10; CI-5 parcial.
+Hecho: AZ-1, AZ-2, AZ-3, AZ-7, AZ-12, AZ-13, AZ-14, SEC-1, CI-4, CI-10; CI-5 parcial.
 Estado real en Azure: Sales y Purchases en la imagen `:78` (código de develop/main),
 ambas con la identidad user-assigned `id-underworld-apps` (sin system-assigned), leen
 Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
@@ -69,7 +68,7 @@ Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
           endpoint `[Authorize]`, ni siquiera llega a la BD. `POST /auth/login` → 404 inesperado,
           probablemente porque la imagen `:63` es código viejo, de antes de esta ruta.
 
-- [ ] AZ-2 🔴 URGENTE — Rotar la Service Bus `RootManageSharedAccessKey` del namespace
+- [x] AZ-2 Rotar la Service Bus `RootManageSharedAccessKey` del namespace
       `underworld-servicebus`. Quedó expuesta en texto plano como env var de la revisión vieja
       (visible con `az containerapp revision show`), en `docker-compose.override.yml`, y en esta
       conversación al diagnosticar AZ-1 y AZ-12. Es la llave raíz del namespace completo, no una
@@ -93,6 +92,22 @@ Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
       Alternativa de fondo: auth passwordless a Service Bus con Managed Identity (AZ-4) — sin
       key que rotar ni filtrar; la `RootManageSharedAccessKey` se podría deshabilitar por completo.
       Hecho cuando: la root key vieja está deshabilitada y Sales sigue publicando sin error.
+      HECHO 2026-12-18:
+      (1) SAS policy nueva `apps-send-listen` a nivel namespace (Send, Listen; sin Manage). Una
+          sola policy para ambas apps porque leen el mismo secret; una por app (mínimo
+          privilegio real) queda resuelto de raíz con passwordless (AZ-4).
+      (2) Su connection string se guardó en Key Vault como versión nueva de
+          `ServiceBusConnectionString` sin imprimirla.
+      (3) Restart de ambas apps (leen Key Vault y crean el `ServiceBusClient` solo al arrancar):
+          /health 200, 401, login 200 desde réplicas nuevas; consumer de Purchases arrancó con
+          0 errores de Service Bus.
+      (4) Se actualizó la connection string local (`.env` / `docker-compose.override.yml`).
+      (5) Se regeneraron Primary y Secondary de `RootManageSharedAccessKey`. Verificado sin
+          imprimir: la versión anterior del secret (root) ya no coincide con ninguna key vigente.
+      (6) Prueba de punta a punta en local (Docker, Service Bus real): `POST /orders` →
+          GUID, y Purchases creó la `PurchaseOrder` de restock. Send y Listen confirmados.
+      Durante la prueba, el override tenía la root key literal en sales-api (falló con
+      401 InvalidSignature) → ver nota en DOC-2 y BUS-10.
 
 - [x] AZ-3 Activar Key Vault end-to-end para que `JwtSecretKey` (y el resto de secrets) se lean en runtime.
       — **Sales: [x] HECHO 2026-11-30.** Managed Identity (System-assigned) + rol "Key Vault
@@ -212,6 +227,11 @@ Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
       `rg-underworld-dev`) — probablemente un recurso auto-creado por la integración de Azure
       DevOps con la suscripción, no un resource group del proyecto. No borrar sin confirmar antes
       qué lo usa.
+
+- [ ] AZ-18 NUEVO (2026-12-18) — Borrar el topic `purchases-events` de `underworld-servicebus`:
+      no tiene subscriptions ni lo usa el flujo actual (Sales publica a `sales-events`).
+      Probable resto de una configuración vieja. Confirmar antes que nada lo referencie
+      (`IEventPublisher` deriva nombres de topic de los domain events, ver BUS-6).
 
 ---
 
@@ -469,6 +489,9 @@ Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
       guardó (`SaveChangesAsync` ya corrió), la excepción sube sin control: el cliente recibe 500
       pero la Order quedó creada en la base — y el integration event se pierde sin ningún reintento.
       Mitiga hasta que exista el outbox de BUS-1 (que resuelve esto de raíz).
+      CASO REAL (2026-12-18): en la prueba local de AZ-2, Sales tenía una key inválida → el
+      `POST /orders` guardó la orden y falló al publicar (401) → el cliente recibió 500, la
+      orden quedó en la base y nunca se generó su restock en Purchases.
 
 ---
 
@@ -504,6 +527,10 @@ Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
       (hoy ninguno existe).
       NOTA (2026-12-03): el README debería incluir el flujo de onboarding de un dev nuevo —
       copiar `.env.example`/`docker-compose.override.yml.example`, completar valores, etc.
+      NOTA (2026-12-18): en `docker-compose.override.yml(.example)` usar
+      `AzureServiceBus__ConnectionString=${SERVICE_BUS_CONNECTION_STRING}` (valor solo en
+      `.env`) en vez de la connection string literal por servicio. En AZ-2 quedó la key vieja
+      copiada en sales-api y la rotación falló en local por eso.
 
 - [ ] DOC-3 Mover `AZURE_SETUP.txt` de `~/Downloads` a `docs/AZURE_SETUP.txt` en el repo (quedó en
       Downloads por el bloqueo de permisos de macOS sobre `~/Documents` del 2026-11-30, ya
@@ -606,3 +633,8 @@ Key Vault en runtime y no tienen secrets en env vars. Login 200 en ambas.
   le quitaron las env vars con secrets — ambas apps quedaron con la misma configuración, sin
   identidad system-assigned. Se decidió migrar Sales antes de seguir con AZ-2, a pedido del
   usuario, para dejar ambos servicios iguales.
+- 2026-12-18: AZ-2 se resolvió ROTANDO a una SAS policy acotada (`apps-send-listen`, Send +
+  Listen), sin código ni deploy, y regenerando las keys root — en vez de ir directo a
+  passwordless (AZ-4). Motivo: cerraba la fuga el mismo día, y Docker local va a seguir
+  necesitando una SAS key aunque Azure pase a passwordless (los contenedores no tienen el
+  `az login` del usuario). Passwordless queda como siguiente paso de fondo (AZ-4).
